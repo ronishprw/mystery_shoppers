@@ -2,6 +2,11 @@
 -- Email summary of the pipeline, sent by Snowflake itself.
 -- One-time setup. Part A needs ACCOUNTADMIN, part B runs as DATA_ENGINEER.
 -- NOT run by the pipeline: run it yourself in a Snowsight worksheet ("Run all").
+-- Safe to run again.
+--
+-- How it is used: at the end of every run (Monday 13:00 UTC, success or failure),
+-- notifier.py calls SP_SEND_RUN_EMAIL(subject, body). Part A (the notification
+-- integration and the grants) MUST have been run once, or no email is sent.
 
 -- =====================================================================
 -- PART A - ACCOUNTADMIN (once)
@@ -27,10 +32,39 @@ USE SCHEMA METRO_BRONZE_DB.MYSTERY_SHOPPER;
 
 -- The list of people who get the email. Add or remove rows any time.
 CREATE TABLE IF NOT EXISTS NOTIFY_RECIPIENTS (EMAIL VARCHAR);
-INSERT INTO NOTIFY_RECIPIENTS VALUES ('kalash.shah@prowessconsulting.com'), ('ronish.shah@prowessconsulting.com');
+-- (MERGE, so running this file again does not add the same address twice.)
+MERGE INTO NOTIFY_RECIPIENTS t
+USING (SELECT column1 AS EMAIL FROM VALUES
+         ('kalash.shah@prowessconsulting.com'),
+         ('ronish.shah@prowessconsulting.com')) s
+  ON LOWER(t.EMAIL) = LOWER(s.EMAIL)
+WHEN NOT MATCHED THEN INSERT (EMAIL) VALUES (s.EMAIL);
 -- DELETE FROM NOTIFY_RECIPIENTS WHERE EMAIL = 'person.two@company.com';
 
--- Summarises FILE_AUDIT for the last HOURS_BACK hours and emails it.
+-- Called by the pipeline (notifier.py) after every run with the finished subject and body.
+CREATE OR REPLACE PROCEDURE SP_SEND_RUN_EMAIL(SUBJECT VARCHAR, BODY VARCHAR)
+  RETURNS VARCHAR
+  LANGUAGE SQL
+  EXECUTE AS CALLER
+AS
+$$
+DECLARE
+  recipients VARCHAR;
+BEGIN
+  SELECT LISTAGG(DISTINCT EMAIL, ',') INTO :recipients FROM NOTIFY_RECIPIENTS;
+  IF (recipients IS NULL) THEN
+    RETURN 'No recipients in NOTIFY_RECIPIENTS - email not sent';
+  END IF;
+  CALL SYSTEM$SEND_EMAIL('MYSTERY_SHOPPER_EMAIL_INT', :recipients, :SUBJECT, :BODY);
+  RETURN 'Email sent to ' || recipients;
+END;
+$$;
+
+-- Test it (sends a real email to everyone in NOTIFY_RECIPIENTS):
+-- CALL SP_SEND_RUN_EMAIL('[TEST] Mystery Shopper pipeline', 'This is a test.');
+
+-- Manual check: summarises FILE_AUDIT for the last HOURS_BACK hours and emails it.
+-- (The pipeline itself uses SP_SEND_RUN_EMAIL above.)
 CREATE OR REPLACE PROCEDURE SP_SEND_PIPELINE_EMAIL(HOURS_BACK NUMBER DEFAULT 24)
   RETURNS VARCHAR
   LANGUAGE SQL
@@ -106,13 +140,9 @@ $$;
 -- Test it (sends a real email to everyone in NOTIFY_RECIPIENTS):
 -- CALL SP_SEND_PIPELINE_EMAIL(72);
 
--- Optional: send it automatically every Monday at 14:00 UTC,
--- one hour after the Azure Function runs (13:00 UTC).
-CREATE OR REPLACE TASK TASK_PIPELINE_EMAIL
-  WAREHOUSE = WH_DATA_ENGINEER
-  SCHEDULE = 'USING CRON * */5 * * 1 UTC'
-AS
-  CALL SP_SEND_PIPELINE_EMAIL(6);
-
-ALTER TASK TASK_PIPELINE_EMAIL RESUME;
--- To stop it:  ALTER TASK TASK_PIPELINE_EMAIL SUSPEND;
+-- The pipeline sends its own email after each run, so no task is needed.
+-- An earlier version of this file created TASK_PIPELINE_EMAIL with the schedule
+-- 'USING CRON * */5 * * 1 UTC' (every minute of every 5th hour on Mondays).
+-- Remove it if it exists, so nobody gets repeated emails:
+ALTER TASK IF EXISTS TASK_PIPELINE_EMAIL SUSPEND;
+DROP TASK IF EXISTS TASK_PIPELINE_EMAIL;
