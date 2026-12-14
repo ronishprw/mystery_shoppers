@@ -30,9 +30,9 @@ def sftp_to_bronze(timer: func.TimerRequest) -> None:
         results = run_load()
         logging.info("Bronze ingestion completed")
 
-        # Silver runs only when the App Setting RUN_SILVER is "true".
-        # First run builds silver in full, later runs are incremental.
-        if os.environ.get("RUN_SILVER", "").strip().lower() == "true":
+        # Silver runs after every successful bronze load. To switch it off, set the
+        # App Setting RUN_SILVER to "false". (LOAD_MODE decides full vs incremental.)
+        if os.environ.get("RUN_SILVER", "true").strip().lower() != "false":
             logging.info("Starting Silver build")
             from silver import run_silver
             silver_lines = run_silver()
