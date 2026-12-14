@@ -52,11 +52,12 @@ jobs:
           MODE: ${{ github.event.inputs.mode || 'load' }}
         run: |
           case "$MODE" in
-            load)            python loader.py load ;;
-            load-incremental) LOAD_MODE=incremental python loader.py load ;;
-            silver)          python silver.py ;;
-            silver-full)     python silver.py full ;;
-            load-and-silver) python loader.py load && python silver.py ;;
+            # these modes also send the Snowflake email (run_pipeline.py -> notifier.py)
+            load)            python run_pipeline.py load ;;
+            load-incremental) LOAD_MODE=incremental python run_pipeline.py load ;;
+            silver)          python run_pipeline.py silver ;;
+            silver-full)     python run_pipeline.py silver-full ;;
+            load-and-silver) python run_pipeline.py load-and-silver ;;
             audit-existing)  python loader.py audit-existing ;;
             seed-existing)   python loader.py seed-existing ;;
             *) echo "unknown mode $MODE"; exit 1 ;;
