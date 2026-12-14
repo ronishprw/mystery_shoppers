@@ -1,8 +1,15 @@
 """
 notifier.py - email a summary after every run (success or failure).
 
-Uses only Python's standard library (smtplib). Settings come from environment
-variables (Azure: Function App > Settings > Environment variables):
+Primary path: Snowflake sends the email. After each run this calls the stored
+procedure SP_SEND_RUN_EMAIL (sql/setup/05_email_notification.sql), which emails
+everyone listed in the NOTIFY_RECIPIENTS table. No SMTP settings are needed.
+
+Fallback: only if the Snowflake email cannot be sent (for example Snowflake itself
+is unreachable), the email goes out over SMTP when the settings below exist.
+If they do not exist, the fallback is skipped. So nobody gets two emails.
+
+SMTP settings (optional; Azure: Function App > Settings > Environment variables):
 
   NOTIFY_EMAILS    people to email, separated by commas or semicolons
   SMTP_SERVER      e.g. smtp.office365.com or smtp.gmail.com
@@ -102,10 +109,28 @@ def send_email(subject: str, body: str) -> None:
     logging.info("Notification email sent to %d recipient(s)", len(to))
 
 
+def send_via_snowflake(subject: str, body: str) -> None:
+    """Send the email from Snowflake (SYSTEM$SEND_EMAIL through SP_SEND_RUN_EMAIL)."""
+    from connection import get_snowflake  # imported here so a connection problem cannot break import
+
+    conn = get_snowflake()
+    try:
+        cur = conn.cursor()
+        cur.execute("CALL SP_SEND_RUN_EMAIL(%s, %s)", (subject, body[:8000]))
+        logging.info("Snowflake email: %s", cur.fetchone()[0])
+    finally:
+        conn.close()
+
+
 def notify_run(results: list, silver_lines: list, error=None) -> None:
     """Build and send the summary. Never raises."""
     try:
         subject, body = build_message(results, silver_lines, error)
+        try:
+            send_via_snowflake(subject, body)
+            return
+        except Exception:
+            logging.exception("Snowflake email failed - trying SMTP as a fallback")
         send_email(subject, body)
     except Exception:
         logging.exception("Could not send notification email (pipeline result is not affected)")
