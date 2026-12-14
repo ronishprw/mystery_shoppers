@@ -260,7 +260,7 @@ def check_kpi(cur, table: str, cfg: dict) -> None:
           table, kpi["name"], kpi["compare_to"], diff, total)
 
 
-def build_table(cur, table: str, cfg: dict, force_full: bool = False) -> None:
+def build_table(cur, table: str, cfg: dict, force_full: bool = False) -> str:
     columns = bronze_columns(cur, table)
     if not columns:
         logging.warning("Silver %s: bronze table not found, skipped", table)
