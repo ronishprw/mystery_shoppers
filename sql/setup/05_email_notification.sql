@@ -63,6 +63,29 @@ $$;
 -- Test it (sends a real email to everyone in NOTIFY_RECIPIENTS):
 -- CALL SP_SEND_RUN_EMAIL('[TEST] Mystery Shopper pipeline', 'This is a test.');
 
+-- Same, but the body is HTML (title banner, tables, colours). This is what the pipeline
+-- sends first; notifier.py falls back to the plain-text procedure above if it fails.
+CREATE OR REPLACE PROCEDURE SP_SEND_RUN_EMAIL_HTML(SUBJECT VARCHAR, BODY VARCHAR)
+  RETURNS VARCHAR
+  LANGUAGE SQL
+  EXECUTE AS CALLER
+AS
+$$
+DECLARE
+  recipients VARCHAR;
+BEGIN
+  SELECT LISTAGG(DISTINCT EMAIL, ',') INTO :recipients FROM NOTIFY_RECIPIENTS;
+  IF (recipients IS NULL) THEN
+    RETURN 'No recipients in NOTIFY_RECIPIENTS - email not sent';
+  END IF;
+  CALL SYSTEM$SEND_EMAIL('MYSTERY_SHOPPER_EMAIL_INT', :recipients, :SUBJECT, :BODY, 'text/html');
+  RETURN 'Email sent to ' || recipients;
+END;
+$$;
+
+-- Test it (sends a real email to everyone in NOTIFY_RECIPIENTS):
+-- CALL SP_SEND_RUN_EMAIL_HTML('[TEST] Mystery Shopper pipeline', '<h2>Test</h2><table border="1"><tr><td>a</td><td>b</td></tr></table>');
+
 -- Manual check: summarises FILE_AUDIT for the last HOURS_BACK hours and emails it.
 -- (The pipeline itself uses SP_SEND_RUN_EMAIL above.)
 CREATE OR REPLACE PROCEDURE SP_SEND_PIPELINE_EMAIL(HOURS_BACK NUMBER DEFAULT 24)
